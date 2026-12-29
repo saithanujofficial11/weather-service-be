@@ -1,0 +1,32 @@
+# Binaries
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+weather-service-be
+
+# Test & coverage
+*.test
+*.out
+coverage.txt
+coverage.html
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# IDE & editor
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Local planning docs
+/COMMIT_PLAN.md
+
+# OS files
+.DS_Store
+Thumbs.db
