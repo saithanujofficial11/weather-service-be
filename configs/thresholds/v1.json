@@ -1,0 +1,12 @@
+{
+  "version": "v1",
+  "reviewed": false,
+  "unit": "C",
+  "note": "Placeholder Heat Index thresholds pending review by a qualified person before real-world use.",
+  "bands": [
+    { "level": "low", "max_c": 27.0 },
+    { "level": "moderate", "max_c": 32.0 },
+    { "level": "high", "max_c": 41.0 },
+    { "level": "extreme", "max_c": null }
+  ]
+}
