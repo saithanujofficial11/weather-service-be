@@ -120,11 +120,7 @@ func (s *RiskService) GetLocationRisk(ctx context.Context, profileID, locationID
 	if err != nil {
 		now := s.now().UTC()
 		unknown := domain.NewUnknownReading(loc.ID, now.Truncate(time.Hour), "", now, s.ruleVersion)
-		if s.metrics != nil && !forecast.FetchedAt.IsZero() {
-		s.metrics.RecordDataAge(s.now().UTC().Sub(forecast.FetchedAt.UTC()))
-	}
-
-	resp := domain.LocationRiskResponse{
+		resp := domain.LocationRiskResponse{
 			LocationID:  loc.ID,
 			FetchedAt:   now,
 			RuleVersion: s.ruleVersion,
