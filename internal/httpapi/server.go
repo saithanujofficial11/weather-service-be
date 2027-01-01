@@ -18,31 +18,60 @@ type ReadinessChecks struct {
 	Redis    Pinger
 }
 
-// Server owns the HTTP ServeMux and routes for weather-service-be.
+// ServerOptions configures optional dependencies and middleware for Server.
+type ServerOptions struct {
+	Checks         ReadinessChecks
+	Logger         *slog.Logger
+	Auth           Authenticator
+	RateLimiter    Limiter
+	AllowedOrigins []string
+}
+
+// Server owns the HTTP ServeMux and middleware chain for weather-service-be.
 type Server struct {
-	mux    *http.ServeMux
-	checks ReadinessChecks
-	logger *slog.Logger
+	mux     *http.ServeMux
+	handler http.Handler
+	checks  ReadinessChecks
+	logger  *slog.Logger
+	auth    Authenticator
+	limiter Limiter
 }
 
 // NewServer constructs a Server and registers baseline health and readiness routes.
 func NewServer(checks ReadinessChecks, logger *slog.Logger) *Server {
+	return NewServerWithOptions(ServerOptions{Checks: checks, Logger: logger})
+}
+
+// NewServerWithOptions constructs a Server with auth, rate-limiting, and CORS middleware.
+func NewServerWithOptions(opts ServerOptions) *Server {
+	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 	s := &Server{
-		mux:    http.NewServeMux(),
-		checks: checks,
-		logger: logger,
+		mux:     http.NewServeMux(),
+		checks:  opts.Checks,
+		logger:  logger,
+		auth:    opts.Auth,
+		limiter: opts.RateLimiter,
 	}
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
+	if s.auth != nil {
+		s.mux.HandleFunc("POST /v1/auth/login", s.handleLogin)
+	}
+
+	var h http.Handler = s.mux
+	h = CORSMiddleware(opts.AllowedOrigins)(h)
+	h = LoggingMiddleware(logger)(h)
+	h = RequestIDMiddleware(h)
+	s.handler = h
 	return s
 }
 
-// Handler returns the root http.Handler for the server.
+// Handler returns the root http.Handler wrapped with global middleware.
 func (s *Server) Handler() http.Handler {
-	return s.mux
+	return s.handler
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {

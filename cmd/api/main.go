@@ -11,6 +11,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"weather-service-be/internal/auth"
 	"weather-service-be/internal/cache"
 	"weather-service-be/internal/config"
 	"weather-service-be/internal/httpapi"
@@ -55,10 +56,24 @@ func main() {
 	}
 	defer func() { _ = rdb.Close() }()
 
-	apiServer := httpapi.NewServer(httpapi.ReadinessChecks{
-		Postgres: pool,
-		Redis:    redisPinger{client: rdb},
-	}, logger)
+	authMgr, err := auth.NewManager(cfg.Auth)
+	if err != nil {
+		logger.Error("failed to initialize auth manager", "error", err)
+		os.Exit(1)
+	}
+
+	rateLimiter := cache.NewRateLimiter(rdb, cfg.Rate.Requests, cfg.Rate.Window)
+
+	apiServer := httpapi.NewServerWithOptions(httpapi.ServerOptions{
+		Checks: httpapi.ReadinessChecks{
+			Postgres: pool,
+			Redis:    redisPinger{client: rdb},
+		},
+		Logger:         logger,
+		Auth:           authMgr,
+		RateLimiter:    rateLimiter,
+		AllowedOrigins: cfg.HTTP.CORSAllowedOrigins,
+	})
 
 	httpSrv := &http.Server{
 		Addr:         cfg.HTTP.Addr,
