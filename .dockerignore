@@ -1,0 +1,17 @@
+.git
+.github
+.gitignore
+.golangci.yml
+.env
+.env.*
+bin/
+docs/
+api/
+CHECKLIST.md
+COMMIT_PLAN.md
+coverage.*
+*.exe
+*.test
+*.out
+.idea/
+.vscode/

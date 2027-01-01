@@ -28,5 +28,29 @@ services:
       timeout: 3s
       retries: 10
 
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: weather-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: development
+      LOG_LEVEL: info
+      HTTP_ADDR: ":8080"
+      POSTGRES_DSN: postgres://postgres:postgres@postgres:5432/weather?sslmode=disable
+      REDIS_ADDR: redis:6379
+      WEATHER_PROVIDER: ${WEATHER_PROVIDER:-stub}
+      WEATHER_PROVIDER_BASE_URL: ${WEATHER_PROVIDER_BASE_URL:-}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-dev-secret-change-me-at-least-32-chars}
+      AUTH_USERNAME: ${AUTH_USERNAME:-admin}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-change-me}
+    ports:
+      - "8080:8080"
+
 volumes:
   postgres_data:
