@@ -1,0 +1,408 @@
+openapi: 3.0.3
+info:
+  title: Heatwave Early Warning and Heat Stress API
+  version: 1.0.0
+  description: |
+    Single-user, on-demand Go REST backend for Heatwave Early Warning and Heat Stress
+    (Problem statement 26083).
+
+    **Safety rule:** Missing, non-finite, out-of-range, or stale weather inputs ALWAYS
+    produce `level: "unknown"` (with `heat_index_c: null`), never `"low"`.
+
+    Placeholder threshold bands in `configs/thresholds/v1.json` (`reviewed: false`)
+    require qualified-person review before real-world use.
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+tags:
+  - name: Health
+  - name: Auth
+  - name: Locations
+  - name: Risk
+
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Process is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /readyz:
+    get:
+      tags: [Health]
+      summary: Readiness probe (PostgreSQL and Redis connectivity)
+      responses:
+        "200":
+          description: All dependencies are ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessResponse"
+        "503":
+          description: One or more dependencies are unavailable or unconfigured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessResponse"
+
+  /v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Exchange single-user credentials for an HS256 JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/locations:
+    post:
+      tags: [Locations]
+      summary: Save a location (requires recorded or inline location consent)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLocationRequest"
+      responses:
+        "201":
+          description: Location created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Location"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    get:
+      tags: [Locations]
+      summary: List saved locations for the authenticated profile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Saved locations (empty array if none)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Location"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /v1/locations/{id}/risk:
+    get:
+      tags: [Risk]
+      summary: Get current and hourly heat-stress risk (cache-first)
+      description: |
+        Checks Redis (`risk:v1:{locationID}`) first. On a cache miss or expiry, fetches
+        hourly forecast data from the configured `WeatherProvider`, evaluates Heat Index
+        using versioned thresholds, persists snapshots to PostgreSQL, and caches the result.
+        On Redis failure, logs a warning and falls through with `cache_status: "unavailable"`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Saved location UUID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Risk payload (note that missing/stale weather data returns 200 with level="unknown")
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocationRiskResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          description: Weather provider unavailable with no valid cache; returns unknown risk payload plus error object
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RiskUnavailableResponse"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    BadRequest:
+      description: Invalid input or malformed JSON
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Unauthorized:
+      description: Missing, invalid, or expired credentials/token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Forbidden:
+      description: Location consent is required before saving locations
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    NotFound:
+      description: Requested resource does not exist for this profile
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    RateLimited:
+      description: Fixed-window rate limit exceeded
+      headers:
+        Retry-After:
+          description: Seconds until the current rate-limit window resets
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+
+  schemas:
+    RiskLevel:
+      type: string
+      enum: [unknown, low, moderate, high, extreme]
+      description: Missing, non-finite, out-of-range, or stale readings always evaluate to `unknown`.
+
+    CacheStatus:
+      type: string
+      enum: [hit, miss, unavailable]
+
+    ReadinessResponse:
+      type: object
+      required: [status, dependencies]
+      properties:
+        status:
+          type: string
+          enum: [ready, not_ready]
+        dependencies:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [ok, unavailable, unconfigured]
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      additionalProperties: false
+      properties:
+        username:
+          type: string
+          example: admin
+        password:
+          type: string
+          format: password
+          example: change-me
+
+    LoginResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+          format: int64
+          example: 86400
+
+    CreateLocationRequest:
+      type: object
+      required: [name, latitude, longitude]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          example: Home
+        latitude:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+          example: 17.385
+        longitude:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+          example: 78.4867
+        consent:
+          type: boolean
+          description: Set true to record location consent on the profile when not already granted.
+          example: true
+
+    Location:
+      type: object
+      required: [id, profile_id, name, latitude, longitude, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        profile_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        latitude:
+          type: number
+          format: double
+        longitude:
+          type: number
+          format: double
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    RiskReading:
+      type: object
+      required: [hour, temperature_c, humidity_pct, heat_index_c, level, source, fetched_time, rule_version]
+      properties:
+        location_id:
+          type: string
+          format: uuid
+        hour:
+          type: string
+          format: date-time
+        temperature_c:
+          type: number
+          format: double
+          nullable: true
+        humidity_pct:
+          type: number
+          format: double
+          nullable: true
+          minimum: 0
+          maximum: 100
+        heat_index_c:
+          type: number
+          format: double
+          nullable: true
+        level:
+          $ref: "#/components/schemas/RiskLevel"
+        source:
+          type: string
+          example: stub-fixture
+        fetched_time:
+          type: string
+          format: date-time
+        rule_version:
+          type: string
+          example: v1
+
+    LocationRiskResponse:
+      type: object
+      required: [location_id, source, fetched_time, rule_version, cache_status, current, hourly]
+      properties:
+        location_id:
+          type: string
+          format: uuid
+        source:
+          type: string
+          example: stub-fixture
+        fetched_time:
+          type: string
+          format: date-time
+        rule_version:
+          type: string
+          example: v1
+        cache_status:
+          $ref: "#/components/schemas/CacheStatus"
+        current:
+          $ref: "#/components/schemas/RiskReading"
+        hourly:
+          type: array
+          items:
+            $ref: "#/components/schemas/RiskReading"
+
+    RiskUnavailableResponse:
+      allOf:
+        - $ref: "#/components/schemas/LocationRiskResponse"
+        - type: object
+          required: [error]
+          properties:
+            error:
+              $ref: "#/components/schemas/ErrorBody"
+
+    ErrorBody:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - invalid_input
+            - unauthorized
+            - consent_required
+            - not_found
+            - rate_limited
+            - provider_unavailable
+            - internal_error
+        message:
+          type: string
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorBody"
