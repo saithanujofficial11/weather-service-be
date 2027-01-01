@@ -59,11 +59,11 @@ func (c *HeatIndexCalculator) Evaluate(point domain.ForecastPoint) domain.RiskRe
 }
 
 // computeHeatIndexC implements the NOAA/NWS Heat Index calculation:
-// 1. Convert °C to °F.
-// 2. Compute the Steadman simple formula.
-// 3. If the average with air temperature is >= 80°F, apply the Rothfusz
-//    regression with NWS low- and high-humidity adjustments.
-// 4. Convert back to °C rounded to 1 decimal place.
+//  1. Convert °C to °F.
+//  2. Compute the Steadman simple formula.
+//  3. If the average with air temperature is >= 80°F, apply the Rothfusz
+//     regression with NWS low- and high-humidity adjustments.
+//  4. Convert back to °C rounded to 1 decimal place.
 func computeHeatIndexC(tempC, rh float64) float64 {
 	tF := tempC*9.0/5.0 + 32.0
 
