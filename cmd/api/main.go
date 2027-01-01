@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,7 +15,10 @@ import (
 	"weather-service-be/internal/auth"
 	"weather-service-be/internal/cache"
 	"weather-service-be/internal/config"
+	"weather-service-be/internal/engine"
 	"weather-service-be/internal/httpapi"
+	"weather-service-be/internal/provider"
+	"weather-service-be/internal/service"
 	"weather-service-be/internal/store"
 )
 
@@ -62,6 +66,37 @@ func main() {
 		os.Exit(1)
 	}
 
+	thresholdsPath := fmt.Sprintf("configs/thresholds/%s.json", cfg.Risk.RuleVersion)
+	thresholds, err := engine.LoadThresholds(thresholdsPath)
+	if err != nil {
+		logger.Error("failed to load risk thresholds", "path", thresholdsPath, "error", err)
+		os.Exit(1)
+	}
+	calc, err := engine.NewHeatIndexCalculator(thresholds)
+	if err != nil {
+		logger.Error("failed to initialize heat index calculator", "error", err)
+		os.Exit(1)
+	}
+
+	stub, err := provider.NewStubProvider(provider.ScenarioNormal, nil)
+	if err != nil {
+		logger.Error("failed to initialize weather provider", "error", err)
+		os.Exit(1)
+	}
+	weatherProvider := provider.NewResilientProvider(stub, provider.ResilienceOptions{
+		Timeout:    cfg.Provider.Timeout,
+		MaxRetries: cfg.Provider.MaxRetries,
+		Backoff:    cfg.Provider.RetryBackoff,
+		MaxDataAge: cfg.Provider.MaxDataAge,
+	})
+
+	profileRepo := store.NewProfileRepo(pool)
+	locationRepo := store.NewLocationRepo(pool)
+	readingRepo := store.NewRiskReadingRepo(pool)
+	riskCache := cache.NewRiskCache(rdb, cfg.Redis.CacheTTL)
+
+	locationSvc := service.NewLocationService(profileRepo, locationRepo)
+	riskSvc := service.NewRiskService(locationRepo, readingRepo, riskCache, weatherProvider, calc, calc.RuleVersion(), logger)
 	rateLimiter := cache.NewRateLimiter(rdb, cfg.Rate.Requests, cfg.Rate.Window)
 
 	apiServer := httpapi.NewServerWithOptions(httpapi.ServerOptions{
@@ -72,6 +107,8 @@ func main() {
 		Logger:         logger,
 		Auth:           authMgr,
 		RateLimiter:    rateLimiter,
+		Locations:      locationSvc,
+		Risks:          riskSvc,
 		AllowedOrigins: cfg.HTTP.CORSAllowedOrigins,
 	})
 
