@@ -79,12 +79,22 @@ func main() {
 		os.Exit(1)
 	}
 
-	stub, err := provider.NewStubProvider(provider.ScenarioNormal, nil)
+	var baseProvider provider.WeatherProvider
+	switch cfg.Provider.Mode {
+	case config.ProviderHTTP:
+		baseProvider, err = provider.NewHTTPProvider(cfg.Provider.BaseURL, cfg.Provider.APIKey, &http.Client{
+			Timeout: cfg.Provider.Timeout,
+		})
+	default:
+		baseProvider, err = provider.NewStubProvider(provider.ScenarioNormal, nil)
+	}
 	if err != nil {
-		logger.Error("failed to initialize weather provider", "error", err)
+		logger.Error("failed to initialize weather provider", "mode", cfg.Provider.Mode, "error", err)
 		os.Exit(1)
 	}
-	weatherProvider := provider.NewResilientProvider(stub, provider.ResilienceOptions{
+	logger.Info("weather provider initialized", "mode", cfg.Provider.Mode)
+
+	weatherProvider := provider.NewResilientProvider(baseProvider, provider.ResilienceOptions{
 		Timeout:    cfg.Provider.Timeout,
 		MaxRetries: cfg.Provider.MaxRetries,
 		Backoff:    cfg.Provider.RetryBackoff,
