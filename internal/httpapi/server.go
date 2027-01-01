@@ -24,17 +24,21 @@ type ServerOptions struct {
 	Logger         *slog.Logger
 	Auth           Authenticator
 	RateLimiter    Limiter
+	Locations      LocationService
+	Risks          RiskService
 	AllowedOrigins []string
 }
 
 // Server owns the HTTP ServeMux and middleware chain for weather-service-be.
 type Server struct {
-	mux     *http.ServeMux
-	handler http.Handler
-	checks  ReadinessChecks
-	logger  *slog.Logger
-	auth    Authenticator
-	limiter Limiter
+	mux       *http.ServeMux
+	handler   http.Handler
+	checks    ReadinessChecks
+	logger    *slog.Logger
+	auth      Authenticator
+	limiter   Limiter
+	locations LocationService
+	risks     RiskService
 }
 
 // NewServer constructs a Server and registers baseline health and readiness routes.
@@ -49,16 +53,28 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		logger = slog.Default()
 	}
 	s := &Server{
-		mux:     http.NewServeMux(),
-		checks:  opts.Checks,
-		logger:  logger,
-		auth:    opts.Auth,
-		limiter: opts.RateLimiter,
+		mux:       http.NewServeMux(),
+		checks:    opts.Checks,
+		logger:    logger,
+		auth:      opts.Auth,
+		limiter:   opts.RateLimiter,
+		locations: opts.Locations,
+		risks:     opts.Risks,
 	}
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
 	if s.auth != nil {
 		s.mux.HandleFunc("POST /v1/auth/login", s.handleLogin)
+		protect := func(fn http.HandlerFunc) http.Handler {
+			return AuthMiddleware(s.auth)(RateLimitMiddleware(s.limiter, logger)(fn))
+		}
+		if s.locations != nil {
+			s.mux.Handle("POST /v1/locations", protect(s.handleCreateLocation))
+			s.mux.Handle("GET /v1/locations", protect(s.handleListLocations))
+		}
+		if s.risks != nil {
+			s.mux.Handle("GET /v1/locations/{id}/risk", protect(s.handleGetLocationRisk))
+		}
 	}
 
 	var h http.Handler = s.mux
