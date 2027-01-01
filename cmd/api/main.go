@@ -17,6 +17,7 @@ import (
 	"weather-service-be/internal/config"
 	"weather-service-be/internal/engine"
 	"weather-service-be/internal/httpapi"
+	"weather-service-be/internal/obs"
 	"weather-service-be/internal/provider"
 	"weather-service-be/internal/service"
 	"weather-service-be/internal/store"
@@ -95,8 +96,9 @@ func main() {
 	readingRepo := store.NewRiskReadingRepo(pool)
 	riskCache := cache.NewRiskCache(rdb, cfg.Redis.CacheTTL)
 
+	metrics := obs.NewMetrics()
 	locationSvc := service.NewLocationService(profileRepo, locationRepo)
-	riskSvc := service.NewRiskService(locationRepo, readingRepo, riskCache, weatherProvider, calc, calc.RuleVersion(), logger)
+	riskSvc := service.NewRiskService(locationRepo, readingRepo, riskCache, weatherProvider, calc, calc.RuleVersion(), logger).WithMetrics(metrics)
 	rateLimiter := cache.NewRateLimiter(rdb, cfg.Rate.Requests, cfg.Rate.Window)
 
 	apiServer := httpapi.NewServerWithOptions(httpapi.ServerOptions{
@@ -109,6 +111,8 @@ func main() {
 		RateLimiter:    rateLimiter,
 		Locations:      locationSvc,
 		Risks:          riskSvc,
+		Metrics:        metrics,
+		MetricsHandler: metrics.Handler(),
 		AllowedOrigins: cfg.HTTP.CORSAllowedOrigins,
 	})
 
