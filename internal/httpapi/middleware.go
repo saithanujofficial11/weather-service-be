@@ -89,6 +89,23 @@ func LoggingMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
+// MetricsMiddleware records request count and latency using pattern when available
+// to keep label cardinality bounded.
+func MetricsMiddleware(metrics RequestMetrics) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			next.ServeHTTP(rec, r)
+			path := r.Pattern
+			if path == "" {
+				path = r.URL.Path
+			}
+			metrics.RecordHTTP(r.Method, path, rec.status, time.Since(start))
+		})
+	}
+}
+
 // CORSMiddleware allows cross-origin requests from explicitly configured origins.
 func CORSMiddleware(allowedOrigins []string) func(http.Handler) http.Handler {
 	allowed := make(map[string]struct{}, len(allowedOrigins))

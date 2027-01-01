@@ -27,6 +27,13 @@ type RiskCache interface {
 	Set(ctx context.Context, resp domain.LocationRiskResponse) error
 }
 
+// RiskMetrics observes cache, upstream fetch, and data-age telemetry.
+type RiskMetrics interface {
+	RecordCacheEvent(status string)
+	RecordProviderFetch(d time.Duration, err error)
+	RecordDataAge(age time.Duration)
+}
+
 // RiskService orchestrates cache-first, on-demand heat risk evaluation.
 type RiskService struct {
 	locations   LocationFinder
@@ -36,7 +43,14 @@ type RiskService struct {
 	calculator  engine.Calculator
 	ruleVersion string
 	logger      *slog.Logger
+	metrics     RiskMetrics
 	now         func() time.Time
+}
+
+// WithMetrics attaches an optional metrics observer and returns s for chaining.
+func (s *RiskService) WithMetrics(m RiskMetrics) *RiskService {
+	s.metrics = m
+	return s
 }
 
 // NewRiskService constructs a RiskService. cache and logger may be nil.
@@ -84,6 +98,9 @@ func (s *RiskService) GetLocationRisk(ctx context.Context, profileID, locationID
 			cacheStatus = domain.CacheUnavailable
 		} else if status == domain.CacheHit && cached != nil {
 			cached.CacheStatus = domain.CacheHit
+			if s.metrics != nil {
+				s.metrics.RecordCacheEvent(string(domain.CacheHit))
+			}
 			return *cached, nil
 		} else {
 			cacheStatus = status
@@ -91,12 +108,23 @@ func (s *RiskService) GetLocationRisk(ctx context.Context, profileID, locationID
 	} else {
 		cacheStatus = domain.CacheUnavailable
 	}
+	if s.metrics != nil {
+		s.metrics.RecordCacheEvent(string(cacheStatus))
+	}
 
+	fetchStart := s.now()
 	forecast, err := s.provider.FetchForecast(ctx, loc.Latitude, loc.Longitude)
+	if s.metrics != nil {
+		s.metrics.RecordProviderFetch(s.now().Sub(fetchStart), err)
+	}
 	if err != nil {
 		now := s.now().UTC()
 		unknown := domain.NewUnknownReading(loc.ID, now.Truncate(time.Hour), "", now, s.ruleVersion)
-		resp := domain.LocationRiskResponse{
+		if s.metrics != nil && !forecast.FetchedAt.IsZero() {
+		s.metrics.RecordDataAge(s.now().UTC().Sub(forecast.FetchedAt.UTC()))
+	}
+
+	resp := domain.LocationRiskResponse{
 			LocationID:  loc.ID,
 			FetchedAt:   now,
 			RuleVersion: s.ruleVersion,
@@ -120,6 +148,10 @@ func (s *RiskService) GetLocationRisk(ctx context.Context, profileID, locationID
 	current.Level = current.Level.SafeLevel()
 	if current.Hour.IsZero() && len(hourly) > 0 {
 		current = hourly[0]
+	}
+
+	if s.metrics != nil && !forecast.FetchedAt.IsZero() {
+		s.metrics.RecordDataAge(s.now().UTC().Sub(forecast.FetchedAt.UTC()))
 	}
 
 	resp := domain.LocationRiskResponse{

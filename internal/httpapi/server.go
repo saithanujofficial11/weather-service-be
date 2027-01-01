@@ -18,6 +18,11 @@ type ReadinessChecks struct {
 	Redis    Pinger
 }
 
+// RequestMetrics records per-request HTTP count and latency.
+type RequestMetrics interface {
+	RecordHTTP(method, path string, status int, d time.Duration)
+}
+
 // ServerOptions configures optional dependencies and middleware for Server.
 type ServerOptions struct {
 	Checks         ReadinessChecks
@@ -26,6 +31,8 @@ type ServerOptions struct {
 	RateLimiter    Limiter
 	Locations      LocationService
 	Risks          RiskService
+	Metrics        RequestMetrics
+	MetricsHandler http.Handler
 	AllowedOrigins []string
 }
 
@@ -63,6 +70,9 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	}
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
+	if opts.MetricsHandler != nil {
+		s.mux.Handle("GET /metrics", opts.MetricsHandler)
+	}
 	if s.auth != nil {
 		s.mux.HandleFunc("POST /v1/auth/login", s.handleLogin)
 		protect := func(fn http.HandlerFunc) http.Handler {
@@ -80,6 +90,9 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	var h http.Handler = s.mux
 	h = CORSMiddleware(opts.AllowedOrigins)(h)
 	h = LoggingMiddleware(logger)(h)
+	if opts.Metrics != nil {
+		h = MetricsMiddleware(opts.Metrics)(h)
+	}
 	h = RequestIDMiddleware(h)
 	s.handler = h
 	return s
