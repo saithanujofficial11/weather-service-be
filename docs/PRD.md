@@ -8,7 +8,7 @@ A **personal heat-safety web application for a single user** (with a dedicated G
 
 ## 2. Problem Statement
 
-Problem statement **26083**: Provide clear, trustworthy, location-specific heat-stress risk information (current + hourly forecast) without overwhelming infrastructure or premature notification systems.
+Problem statement : Provide clear, trustworthy, location-specific heat-stress risk information (current + hourly forecast) without overwhelming infrastructure or premature notification systems.
 
 ## 3. Target User
 
