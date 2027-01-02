@@ -48,12 +48,17 @@ const (
 // ForecastPoint holds normalized weather inputs for a single hour.
 // Pointer fields distinguish a missing reading (nil) from a real 0 value (e.g. 0°C).
 type ForecastPoint struct {
-	Hour        time.Time
-	TempC       *float64
-	HumidityPct *float64
-	Source      string
-	FetchedAt   time.Time
-	IsStale     bool
+	Hour            time.Time
+	TempC           *float64
+	HumidityPct     *float64
+	WeatherCode     *int
+	IsDay           *bool
+	WindSpeedKmh    *float64
+	UVIndex         *float64
+	PrecipitationMM *float64
+	Source          string
+	FetchedAt       time.Time
+	IsStale         bool
 }
 
 // HasValidInputs reports whether the point is fresh and has finite, in-range
@@ -75,15 +80,20 @@ func (p ForecastPoint) HasValidInputs() bool {
 
 // RiskReading stores the evaluated heat risk for a location and hour.
 type RiskReading struct {
-	LocationID  string    `json:"location_id,omitempty"`
-	Hour        time.Time `json:"hour"`
-	TempC       *float64  `json:"temperature_c"`
-	HumidityPct *float64  `json:"humidity_pct"`
-	HeatIndexC  *float64  `json:"heat_index_c"`
-	Level       RiskLevel `json:"level"`
-	Source      string    `json:"source"`
-	FetchedAt   time.Time `json:"fetched_time"`
-	RuleVersion string    `json:"rule_version"`
+	LocationID      string    `json:"location_id,omitempty"`
+	Hour            time.Time `json:"hour"`
+	TempC           *float64  `json:"temperature_c"`
+	HumidityPct     *float64  `json:"humidity_pct"`
+	HeatIndexC      *float64  `json:"heat_index_c"`
+	WeatherCode     *int      `json:"weather_code,omitempty"`
+	IsDay           *bool     `json:"is_day,omitempty"`
+	WindSpeedKmh    *float64  `json:"wind_speed_kmh,omitempty"`
+	UVIndex         *float64  `json:"uv_index,omitempty"`
+	PrecipitationMM *float64  `json:"precipitation_mm,omitempty"`
+	Level           RiskLevel `json:"level"`
+	Source          string    `json:"source"`
+	FetchedAt       time.Time `json:"fetched_time"`
+	RuleVersion     string    `json:"rule_version"`
 }
 
 // NewUnknownReading builds a safe fallback reading marked RiskUnknown with no heat index.
