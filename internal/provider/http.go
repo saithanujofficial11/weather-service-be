@@ -54,12 +54,30 @@ type openMeteoResponse struct {
 		Time               string   `json:"time"`
 		Temperature2m      *float64 `json:"temperature_2m"`
 		RelativeHumidity2m *float64 `json:"relative_humidity_2m"`
+		WeatherCode        *int     `json:"weather_code"`
+		IsDay              *int     `json:"is_day"`
+		WindSpeed10m       *float64 `json:"wind_speed_10m"`
+		UVIndex            *float64 `json:"uv_index"`
+		Precipitation      *float64 `json:"precipitation"`
 	} `json:"current"`
 	Hourly struct {
 		Time               []string   `json:"time"`
 		Temperature2m      []*float64 `json:"temperature_2m"`
 		RelativeHumidity2m []*float64 `json:"relative_humidity_2m"`
+		WeatherCode        []*int     `json:"weather_code"`
+		IsDay              []*int     `json:"is_day"`
+		WindSpeed10m       []*float64 `json:"wind_speed_10m"`
+		UVIndex            []*float64 `json:"uv_index"`
+		Precipitation      []*float64 `json:"precipitation"`
 	} `json:"hourly"`
+}
+
+func intToBoolPtr(v *int) *bool {
+	if v == nil {
+		return nil
+	}
+	b := *v != 0
+	return &b
 }
 
 // FetchForecast requests current and 24-hour forecast data for lat/lon.
@@ -72,8 +90,8 @@ func (p *HTTPProvider) FetchForecast(ctx context.Context, lat, lon float64) (For
 	q := endpoint.Query()
 	q.Set("latitude", strconv.FormatFloat(lat, 'f', 4, 64))
 	q.Set("longitude", strconv.FormatFloat(lon, 'f', 4, 64))
-	q.Set("current", "temperature_2m,relative_humidity_2m")
-	q.Set("hourly", "temperature_2m,relative_humidity_2m")
+	q.Set("current", "temperature_2m,relative_humidity_2m,weather_code,is_day,wind_speed_10m,uv_index,precipitation")
+	q.Set("hourly", "temperature_2m,relative_humidity_2m,weather_code,is_day,wind_speed_10m,uv_index,precipitation")
 	q.Set("timezone", "UTC")
 	q.Set("forecast_days", "1")
 	if p.apiKey != "" {
@@ -115,19 +133,41 @@ func (p *HTTPProvider) FetchForecast(ctx context.Context, lat, lon float64) (For
 		if err != nil {
 			return Forecast{}, fmt.Errorf("parse hourly timestamp[%d]: %w", i, err)
 		}
-		var temp, hum *float64
+		var temp, hum, wind, uv, precip *float64
+		var code *int
+		var isDay *bool
 		if i < len(payload.Hourly.Temperature2m) {
 			temp = payload.Hourly.Temperature2m[i]
 		}
 		if i < len(payload.Hourly.RelativeHumidity2m) {
 			hum = payload.Hourly.RelativeHumidity2m[i]
 		}
+		if i < len(payload.Hourly.WeatherCode) {
+			code = payload.Hourly.WeatherCode[i]
+		}
+		if i < len(payload.Hourly.IsDay) {
+			isDay = intToBoolPtr(payload.Hourly.IsDay[i])
+		}
+		if i < len(payload.Hourly.WindSpeed10m) {
+			wind = payload.Hourly.WindSpeed10m[i]
+		}
+		if i < len(payload.Hourly.UVIndex) {
+			uv = payload.Hourly.UVIndex[i]
+		}
+		if i < len(payload.Hourly.Precipitation) {
+			precip = payload.Hourly.Precipitation[i]
+		}
 		hourly = append(hourly, domain.ForecastPoint{
-			Hour:        ts,
-			TempC:       temp,
-			HumidityPct: hum,
-			Source:      HTTPSource,
-			FetchedAt:   fetchedAt,
+			Hour:            ts,
+			TempC:           temp,
+			HumidityPct:     hum,
+			WeatherCode:     code,
+			IsDay:           isDay,
+			WindSpeedKmh:    wind,
+			UVIndex:         uv,
+			PrecipitationMM: precip,
+			Source:          HTTPSource,
+			FetchedAt:       fetchedAt,
 		})
 	}
 
@@ -138,11 +178,16 @@ func (p *HTTPProvider) FetchForecast(ctx context.Context, lat, lon float64) (For
 			return Forecast{}, fmt.Errorf("parse current timestamp: %w", err)
 		}
 		current = domain.ForecastPoint{
-			Hour:        ts,
-			TempC:       payload.Current.Temperature2m,
-			HumidityPct: payload.Current.RelativeHumidity2m,
-			Source:      HTTPSource,
-			FetchedAt:   fetchedAt,
+			Hour:            ts,
+			TempC:           payload.Current.Temperature2m,
+			HumidityPct:     payload.Current.RelativeHumidity2m,
+			WeatherCode:     payload.Current.WeatherCode,
+			IsDay:           intToBoolPtr(payload.Current.IsDay),
+			WindSpeedKmh:    payload.Current.WindSpeed10m,
+			UVIndex:         payload.Current.UVIndex,
+			PrecipitationMM: payload.Current.Precipitation,
+			Source:          HTTPSource,
+			FetchedAt:       fetchedAt,
 		}
 	} else if len(hourly) > 0 {
 		current = hourly[0]

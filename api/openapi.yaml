@@ -57,6 +57,18 @@ paths:
               schema:
                 $ref: "#/components/schemas/ReadinessResponse"
 
+  /metrics:
+    get:
+      tags: [Health]
+      summary: Prometheus metrics exposition endpoint
+      responses:
+        "200":
+          description: Metrics in Prometheus 0.0.4 text format
+          content:
+            text/plain; version=0.0.4; charset=utf-8:
+              schema:
+                type: string
+
   /v1/auth/login:
     post:
       tags: [Auth]
@@ -334,6 +346,27 @@ components:
           minimum: 0
           maximum: 100
         heat_index_c:
+          type: number
+          format: double
+          nullable: true
+        weather_code:
+          type: integer
+          nullable: true
+          description: WMO weather interpretation code (present on live Open-Meteo readings).
+          example: 1
+        is_day:
+          type: boolean
+          nullable: true
+          description: Whether the observation/hour is during daytime.
+        wind_speed_kmh:
+          type: number
+          format: double
+          nullable: true
+        uv_index:
+          type: number
+          format: double
+          nullable: true
+        precipitation_mm:
           type: number
           format: double
           nullable: true

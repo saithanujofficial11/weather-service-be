@@ -37,12 +37,22 @@ func TestHTTPProvider_FetchForecastSuccessAndNulls(t *testing.T) {
 			"current": {
 				"time": "2027-01-01T12:00",
 				"temperature_2m": 34.5,
-				"relative_humidity_2m": 58
+				"relative_humidity_2m": 58,
+				"weather_code": 61,
+				"is_day": 1,
+				"wind_speed_10m": 14.2,
+				"uv_index": 3.5,
+				"precipitation": 2.4
 			},
 			"hourly": {
 				"time": ["2027-01-01T12:00", "2027-01-01T13:00"],
 				"temperature_2m": [34.5, 35.0],
-				"relative_humidity_2m": [58, null]
+				"relative_humidity_2m": [58, null],
+				"weather_code": [61, 95],
+				"is_day": [1, 0],
+				"wind_speed_10m": [14.2, 22.0],
+				"uv_index": [3.5, 0],
+				"precipitation": [2.4, 5.1]
 			}
 		}`))
 	}))
@@ -66,11 +76,29 @@ func TestHTTPProvider_FetchForecastSuccessAndNulls(t *testing.T) {
 	if got.Current.TempC == nil || *got.Current.TempC != 34.5 || !got.Current.HasValidInputs() {
 		t.Errorf("unexpected current point: %+v", got.Current)
 	}
+	if got.Current.WeatherCode == nil || *got.Current.WeatherCode != 61 {
+		t.Errorf("expected weather_code=61, got %v", got.Current.WeatherCode)
+	}
+	if got.Current.IsDay == nil || !*got.Current.IsDay {
+		t.Errorf("expected is_day=true, got %v", got.Current.IsDay)
+	}
+	if got.Current.WindSpeedKmh == nil || *got.Current.WindSpeedKmh != 14.2 {
+		t.Errorf("expected wind_speed_kmh=14.2, got %v", got.Current.WindSpeedKmh)
+	}
+	if got.Current.UVIndex == nil || *got.Current.UVIndex != 3.5 {
+		t.Errorf("expected uv_index=3.5, got %v", got.Current.UVIndex)
+	}
+	if got.Current.PrecipitationMM == nil || *got.Current.PrecipitationMM != 2.4 {
+		t.Errorf("expected precipitation_mm=2.4, got %v", got.Current.PrecipitationMM)
+	}
 	if len(got.Hourly) != 2 {
 		t.Fatalf("len(hourly) = %d, want 2", len(got.Hourly))
 	}
 	if got.Hourly[1].HumidityPct != nil || got.Hourly[1].HasValidInputs() {
 		t.Errorf("null humidity must stay nil/invalid: %+v", got.Hourly[1])
+	}
+	if got.Hourly[1].IsDay == nil || *got.Hourly[1].IsDay {
+		t.Errorf("expected hourly[1] is_day=false, got %v", got.Hourly[1].IsDay)
 	}
 }
 

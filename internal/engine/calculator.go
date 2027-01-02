@@ -47,14 +47,19 @@ func (c *HeatIndexCalculator) Evaluate(point domain.ForecastPoint) domain.RiskRe
 	level := c.thresholds.Classify(hiC)
 
 	return domain.RiskReading{
-		Hour:        point.Hour,
-		TempC:       &tempC,
-		HumidityPct: &rh,
-		HeatIndexC:  &hiC,
-		Level:       level,
-		Source:      point.Source,
-		FetchedAt:   point.FetchedAt,
-		RuleVersion: c.thresholds.Version,
+		Hour:            point.Hour,
+		TempC:           &tempC,
+		HumidityPct:     &rh,
+		HeatIndexC:      &hiC,
+		WeatherCode:     point.WeatherCode,
+		IsDay:           point.IsDay,
+		WindSpeedKmh:    point.WindSpeedKmh,
+		UVIndex:         point.UVIndex,
+		PrecipitationMM: point.PrecipitationMM,
+		Level:           level,
+		Source:          point.Source,
+		FetchedAt:       point.FetchedAt,
+		RuleVersion:     c.thresholds.Version,
 	}
 }
 
