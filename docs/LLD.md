@@ -324,7 +324,7 @@ sequenceDiagram
         S-->>H: UnknownRiskResponse (level="unknown", heat_index_c=null)
         H-->>FE: 503 Service Unavailable (unknown + error envelope)
       else Forecast OK (temp, humidity, weather_code, is_day, wind, UV, precip)
-        P-->>S: Normalized Forecast (UTC; stale if age > MAX_DATA_AGE)
+        P-->>S: Normalized Forecast (UTC, stale if age exceeds MAX_DATA_AGE)
         S->>E: Evaluate current & hourly points (missing/stale -> "unknown")
         E-->>S: []RiskReading (rule_version="v1")
         S->>M: RecordDataAge(now - fetched_time)
@@ -365,7 +365,7 @@ sequenceDiagram
 
   OPS->>H: GET /metrics
   H->>M: Render() (counters, histograms, gauge)
-  M-->>OPS: 200 text/plain; version=0.0.4
+  M-->>OPS: 200 text/plain (Prometheus 0.0.4)
 ```
 
 ---
