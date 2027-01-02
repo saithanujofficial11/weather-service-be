@@ -32,6 +32,7 @@ flowchart LR
 ## Documentation
 
 * [api/openapi.yaml](api/openapi.yaml) — OpenAPI 3.0.3 API specification
+* [docs/LOCAL_DEV.md](docs/LOCAL_DEV.md) — Local development runbook (start, switch live/stub, test, stop, reset, troubleshooting)
 * [docs/PRD.md](docs/PRD.md) — Product requirements & safety rules *(derived from the shared HLD PDF)*
 * [docs/HLD.md](docs/HLD.md) — High-Level Design (architecture, data flow, targets, scope)
 * [docs/LLD.md](docs/LLD.md) — Low-Level Design (packages, SQL schema, Redis keys, API contracts, sequence flow)
