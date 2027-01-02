@@ -213,49 +213,159 @@ type WeatherProvider interface {
 * **Resilience wrapper (used by `http` provider later):**
   * Per-attempt `context.WithTimeout` (`WEATHER_PROVIDER_TIMEOUT`, default `3s`).
   * Bounded retries (`WEATHER_PROVIDER_MAX_RETRIES`, default `2`) with exponential backoff + jitter on network errors, timeouts, `429`, and `5xx` only.
-* **Stub/fixture adapter (v1):**
+* **Live HTTP adapter (Open-Meteo, `WEATHER_PROVIDER=http`):**
+  * Requests current and 24-hour `temperature_2m`, `relative_humidity_2m`, `weather_code`, `is_day`, `wind_speed_10m`, `uv_index`, and `precipitation` in UTC.
+  * Decodes into pointer slices so upstream `null` values stay `nil` (evaluating safely to `RiskUnknown`).
+  * Wraps HTTP `429` and `5xx` as retryable errors; `4xx` fails fast.
+* **Stub/fixture adapter (`WEATHER_PROVIDER=stub`):**
   * Loads deterministic hourly forecast fixtures (normal day, heatwave, missing humidity, stale timestamp) selectable for testing and local development.
 
 ---
 
-## 8. Sequence Flow: `GET /v1/locations/{id}/risk`
+## 8. Sequence Diagrams (Implemented Flows)
+
+### 8.1 Login & JWT Authentication (`POST /v1/auth/login`)
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant H as HTTP Handler + Middleware
-    participant S as RiskService
-    participant R as Redis
-    participant P as WeatherProvider
-    participant E as Heat Risk Engine
-    participant DB as PostgreSQL
+  autonumber
+  participant U as User / Browser
+  participant FE as weather-service-fe
+  participant MW as Middleware (RequestID / Log / CORS)
+  participant H as Auth Handler
+  participant A as auth.Manager (HS256)
 
-    C->>H: GET /v1/locations/{id}/risk (Bearer JWT)
-    H->>H: Verify JWT + check rate limit (Redis)
-    H->>S: GetLocationRisk(ctx, profileID, locationID)
-    S->>DB: GetLocation(profileID, locationID)
-    DB-->>S: Location (or 404)
+  U->>FE: Enter username & password
+  FE->>MW: POST /v1/auth/login {username, password}
+  MW->>H: Attach X-Request-ID & CORS headers
+  H->>A: CheckCredentials (constant-time compare)
+  alt Invalid credentials
+    A-->>H: false
+    H-->>FE: 401 {error: {code: "unauthorized"}}
+  else Valid credentials
+    A-->>H: true
+    H->>A: IssueToken(DefaultProfileID)
+    A-->>H: Signed HS256 JWT (iss, sub, exp=24h)
+    H-->>FE: 200 {access_token, token_type: "Bearer", expires_in: 86400}
+    FE->>FE: Save JWT in localStorage
+  end
+```
+
+### 8.2 Place Search & Save Location (`POST /v1/locations`)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as User
+  participant FE as weather-service-fe
+  participant GEO as Open-Meteo Geocoding API
+  participant MW as Auth + Redis RateLimit
+  participant S as LocationService
+  participant DB as PostgreSQL
+
+  U->>FE: Type city (2+ chars, 250ms debounce)
+  FE->>GEO: GET /v1/search?name=...&count=6
+  GEO-->>FE: Matching places + lat/lon
+  U->>FE: Select place + tick consent + Save
+  FE->>MW: POST /v1/locations (Bearer JWT)
+  MW->>MW: Verify HS256 JWT -> profileID
+  MW->>S: Allow? (Lua INCR+PEXPIRE in Redis)
+  alt Rate limit exceeded
+    MW-->>FE: 429 {error: {code: "rate_limited"}} + Retry-After
+  else Allowed
+    S->>S: Location.Validate() (name, lat/lon bounds)
+    S->>DB: SELECT profile WHERE id = profileID
+    alt No consent recorded & consent=false
+      S-->>FE: 403 {error: {code: "consent_required"}}
+    else Consent granted (inline or existing)
+      opt Not yet recorded
+        S->>DB: UPDATE profiles SET location_consent_at = NOW()
+      end
+      S->>DB: INSERT INTO locations ... RETURNING *
+      DB-->>S: Saved Location
+      S-->>FE: 201 Created (Location JSON)
+    end
+  end
+```
+
+### 8.3 Cache-First Heat Risk Evaluation (`GET /v1/locations/{id}/risk`)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant FE as weather-service-fe
+  participant H as Risk Handler + Middleware
+  participant S as RiskService
+  participant DB as PostgreSQL
+  participant R as Redis
+  participant P as ResilientProvider -> Open-Meteo
+  participant E as HeatIndexCalculator
+  participant M as obs.Metrics
+
+  FE->>H: GET /v1/locations/{id}/risk (Bearer JWT)
+  H->>H: Verify JWT + Lua Rate Limit (fail-open if Redis down)
+  H->>S: GetLocationRisk(profileID, locationID)
+  S->>DB: SELECT location WHERE id & profile_id
+  alt Not found
+    DB-->>S: ErrNoRows -> domain.ErrNotFound
+    S-->>FE: 404 {error: {code: "not_found"}}
+  else Found
     S->>R: GET risk:v1:{locationID}
     alt Cache Hit
-        R-->>S: Cached JSON
-        S-->>H: LocationRiskResponse (cache_status="hit")
-        H-->>C: 200 OK
-    else Cache Miss / Expired
-        S->>P: FetchForecast(ctx, lat, lon)
-        alt Provider Error
-            P-->>S: error
-            S-->>H: UnknownRiskResponse (level="unknown")
-            H-->>C: 503 Service Unavailable
-        else Provider OK
-            P-->>S: Forecast (source, fetched_at, points)
-            S->>E: Evaluate current & hourly points
-            E-->>S: []RiskReading (rule_version="v1")
-            S->>DB: InsertReadings(readings)
-            S->>R: SET risk:v1:{locationID} (TTL=5m)
-            S-->>H: LocationRiskResponse (cache_status="miss")
-            H-->>C: 200 OK
-        end
+      R-->>S: Cached LocationRiskResponse
+      S->>M: RecordCacheEvent("hit")
+      S-->>FE: 200 OK (cache_status="hit")
+    else Cache Miss or Redis Error (fallthrough)
+      S->>M: RecordCacheEvent("miss" | "unavailable")
+      S->>P: FetchForecast(lat, lon) [timeout + retry w/ backoff & jitter]
+      P-->>M: RecordProviderFetch(duration, err)
+      alt Provider Error (after retries)
+        P-->>S: ErrProviderUnavailable
+        S-->>H: UnknownRiskResponse (level="unknown", heat_index_c=null)
+        H-->>FE: 503 Service Unavailable (unknown + error envelope)
+      else Forecast OK (temp, humidity, weather_code, is_day, wind, UV, precip)
+        P-->>S: Normalized Forecast (UTC; stale if age > MAX_DATA_AGE)
+        S->>E: Evaluate current & hourly points (missing/stale -> "unknown")
+        E-->>S: []RiskReading (rule_version="v1")
+        S->>M: RecordDataAge(now - fetched_time)
+        S->>DB: SaveBatch (tx, ON CONFLICT DO NOTHING)
+        S->>R: SET risk:v1:{locationID} (TTL=5m)
+        S-->>FE: 200 OK (cache_status="miss" | "unavailable")
+        FE->>FE: Render scene (sunny/cloudy/rainy/storm/heatwave/night/unknown)
+      end
     end
+  end
+```
+
+### 8.4 Health, Readiness & Prometheus Metrics
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant OPS as Docker / Scraper
+  participant H as httpapi.Server
+  participant DB as PostgreSQL
+  participant R as Redis
+  participant M as obs.Metrics
+
+  OPS->>H: GET /healthz
+  H-->>OPS: 200 {"status": "ok"}
+
+  OPS->>H: GET /readyz (2s timeout)
+  par Check dependencies
+    H->>DB: Ping(ctx)
+  and
+    H->>R: Ping(ctx)
+  end
+  alt All healthy
+    H-->>OPS: 200 {"status": "ready", dependencies: {postgres: "ok", redis: "ok"}}
+  else Any unavailable
+    H-->>OPS: 503 {"status": "not_ready", ...}
+  end
+
+  OPS->>H: GET /metrics
+  H->>M: Render() (counters, histograms, gauge)
+  M-->>OPS: 200 text/plain; version=0.0.4
 ```
 
 ---
